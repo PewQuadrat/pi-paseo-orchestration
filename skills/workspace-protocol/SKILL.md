@@ -45,6 +45,13 @@ Use exactly the guide's closed frontmatter and H2 schema. The required H2 sectio
 
 Optional H2 sections are limited to `Project criticality`, `Review and council rules` (or `Review and council`), `Anti-patterns`, and `Supervisor hints`. Include project characteristics only when they change routing or proof. Include anti-patterns only when causal evidence makes them repository-specific; record each as bold text plus signal, evidence required, open question, and allowed response, never as a nested heading. Keep model and thinking selection outside the v0.1 protocol; Human-owned role settings are the operative source. Record only repository-specific allocations and constraints; do not restate the Role Profiles or this authoring workflow.
 
+Package-standard Human cards: unless the Human explicitly opts out during the interview, every new protocol includes these two rules verbatim (adjust only the default branch name if it is not `main`):
+
+- In `Decision matrix`, after the role table: "No agent pushes, merges into `main`, tags, deploys, or rewrites history, except that the ungoverned bootstrap coordinator executes a local merge into `main` only after direct Human approval on a Follow-up approval card bound to the exact candidate SHA. A commit is allowed only in an isolated candidate checkout, either with a current-run `local_commit` grant or by the ungoverned bootstrap coordinator after direct Human approval on a Follow-up commit card bound to the exact staged digest."
+- In `Candidate, verification, review, and acceptance`: "**Human local acceptance**: Only a Human decision authorizes a merge to `main`: either the Human merges directly, or the ungoverned bootstrap coordinator executes the local merge bound to the exact candidate SHA after direct Human approval on the Follow-up approval card. The Lead never merges into `main`."
+
+Record their adoption in `Evolution`. They describe Human-approved actions of the ungoverned coordinator; they grant no Capability to any governed role.
+
 The Workspace Protocol may narrow workflow and permit tiny Lead self-work, but it cannot grant `edit`, `local_commit`, recovery, or any other Capability. Preserve **Role Profile > Workspace Protocol > current-run Task Authority Envelope > ordinary task prose**. Omission grants nothing.
 
 ## Confirm and write

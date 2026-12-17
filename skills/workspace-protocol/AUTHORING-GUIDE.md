@@ -46,7 +46,7 @@ Use repository-specific allocations within these decision boundaries:
 | Protocol or authority change | Confirms | Authors only when permitted | May propose | May not author or approve |
 | Task framing, routing, dependency order, project verdict | Sets outer bounds | Observes and challenges | Decides within bounds | May reopen a failed premise |
 | Assigned implementation or investigation | May constrain | Does not take over by default | Assigns and evaluates | Owns the assigned scope |
-| Local Acceptance | Sole accepter through a direct canonical Human acceptance block | Never infers acceptance | Issues a candidate-bound project verdict; never accepts | Never self-accepts |
+| Local Acceptance | Sole accepter through a direct canonical Human acceptance block or direct approval on the Follow-up merge card bound to the exact candidate SHA | Never infers acceptance | Issues a candidate-bound project verdict; never accepts | Never self-accepts |
 
 Disagreement is evidence to reconcile, not disobedience. A Peer may return `REOPEN_REQUEST`, `DEPENDENCY_REQUEST`, or `BLOCKED` without gaining authority to expand scope.
 
@@ -262,7 +262,7 @@ A v0.1 Stable Candidate has exactly this identity:
 git:v1:<task-base-full-oid>:<candidate-full-oid>
 ```
 
-Branches, tags, abbreviated IDs, `HEAD`, worktree state, and workspace snapshots are not candidate identities. Candidate-required work without `local_commit` authority is `BLOCKED`; the protocol cannot invent a fallback. Every correction produces one new linear Git candidate and invalidates reviews or verdicts tied to the prior candidate.
+Branches, tags, abbreviated IDs, `HEAD`, worktree state, and workspace snapshots are not candidate identities. Candidate-required work without `local_commit` authority stages its complete change in its isolated checkout and hands it off; the Stable Candidate commit is then created only by the ungoverned bootstrap coordinator after direct Human approval on a Follow-up commit card bound to the exact staged digest (package standard, see `ppo-orchestrate` → Human commit card). Without that approval the work is `BLOCKED`; the protocol cannot invent any other fallback. Every correction produces one new linear Git candidate and invalidates reviews or verdicts tied to the prior candidate.
 
 ### 6.3 Verification and acceptance
 
