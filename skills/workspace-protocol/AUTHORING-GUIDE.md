@@ -262,7 +262,7 @@ A v0.1 Stable Candidate has exactly this identity:
 git:v1:<task-base-full-oid>:<candidate-full-oid>
 ```
 
-Branches, tags, abbreviated IDs, `HEAD`, worktree state, and workspace snapshots are not candidate identities. Candidate-required work without `local_commit` authority stages its complete change in its isolated checkout and hands it off; the Stable Candidate commit is then created only by the ungoverned bootstrap coordinator after direct Human approval on a Follow-up commit card bound to the exact staged digest (package standard, see `ppo-orchestrate` → Human commit card). Without that approval the work is `BLOCKED`; the protocol cannot invent any other fallback. Every correction produces one new linear Git candidate and invalidates reviews or verdicts tied to the prior candidate.
+Branches, tags, abbreviated IDs, `HEAD`, worktree state, and workspace snapshots are not candidate identities. Candidate-required work without `local_commit` authority stages its complete change in its isolated checkout and hands it off; the Stable Candidate commit is then created only by the ungoverned bootstrap coordinator after direct Human approval on a Follow-up commit card bound to the exact staged digest (package standard, see `ppo-orchestrate` -> Human commit card). Without that approval the work is `BLOCKED`; the protocol cannot invent any other fallback. Every correction produces one new linear Git candidate and invalidates reviews or verdicts tied to the prior candidate.
 
 ### 6.3 Verification and acceptance
 
