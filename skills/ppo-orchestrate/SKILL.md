@@ -40,6 +40,7 @@ A `/ppo:bootstrap` invocation includes a package-owned JSON launch contract and 
 5. Return both exact agent IDs and workspace ID. This bootstrap completes when both labels and bindings are exact. Continue only from Paseo finish notifications.
 6. Stay available for Lead finish notifications and handle the Human approval card described below when the Lead reports `READY`.
 7. On a Supervisor finish notification containing a `HUMAN_ESCALATION` block, raise it unchanged as one Follow-up card (`follow_needs_you`, or the bridge below) with the Supervisor's kind, ask, options and recommendation, prefixed `Supervisor:` in `context`. Never use `kind: "done"` for it, never act on the escalation yourself, and never merge on a Supervisor's word.
+8. On a Lead finish notification containing a `COMMIT_REQUEST` block, handle the Human commit card described below.
 
 The bootstrap coordinator never implements the task or creates Peers. Its only write is the Human-approved local merge bound to the exact candidate SHA described below; it never pushes, tags, deploys, or deletes branches.
 
@@ -66,6 +67,17 @@ The bootstrap coordinator is the workspace's root/main agent, so only it may ask
 - On approval run exactly `git merge --no-ff --no-edit <exact-sha>` in the clean `main` checkout. On any conflict run `git merge --abort` and report `NEEDS_HUMAN`. Never push, tag, deploy, or delete branches. Report the resulting merge commit SHA and the merged candidate SHA.
 - Do not ask for approval if the candidate SHA is missing or ambiguous, or if the Lead did not issue `READY` with the required evidence.
 
+## Human commit card (Commit-Karte)
+
+Peers and the Lead never receive `local_commit` from an agent. When write work is staged but uncommitted, the bootstrap coordinator commits it only after direct Human approval on a Follow-up card bound to the exact staged content.
+
+- Accept only a Lead `COMMIT_REQUEST` block with: `worktree` (absolute path of the isolated candidate checkout), `branch`, `base` (full HEAD SHA), `staged_files` (count), `staged_digest` (`git -C <worktree> diff --cached --binary | shasum -a 256` hex), `message` (one-line English commit subject following the repo convention), `assignment_id`, and `report_id`.
+- Re-verify before asking: the worktree is not the `main` checkout; `git -C <worktree> branch --show-current` equals `branch`; `rev-parse HEAD` equals `base`; `diff --cached --name-only | wc -l` equals `staged_files`; the recomputed digest equals `staged_digest`; `git -C <worktree> status --porcelain` shows no unstaged or untracked changes. If any check fails, report `NEEDS_HUMAN` with the failed check and stop.
+- Create one card with `follow_needs_you` (or `node "$FOLLOW_UP_CLI" call needs_you '<JSON>' --compact`): `kind: "decision"`, `ask`: `Commit freigeben: <branch> (<n> Dateien)?` (at most 120 characters), `context`: assignment, base short SHA, digest prefix, commit message, and the Lead's verification summary (at most 400 characters), `decisions`: one question `Gestagte Änderungen in <branch> committen?` with options 1. `{"label":"Committen","consequence":"Lokaler Commit im Worktree; kein Push"}` and 2. `{"label":"Nicht committen","consequence":"Änderungen bleiben gestaged; Task stoppt"}`, `recommend: 0`. Never replace the card with prose.
+- Continue only if the Human chose `Committen`. Any other or ambiguous answer means no commit.
+- On approval, repeat every check above, then run exactly `git -C <worktree> commit -m "<message>"` (no `-a`, no `--amend`, no `--no-verify`). Report the new commit SHA. Then send the Lead (your child) one `paseo_send_agent_prompt` with `COMMIT_DONE <branch> <new-sha> for <assignment_id>/<report_id>` so it continues with the Stable Candidate. On rejection send `COMMIT_REJECTED <branch> for <assignment_id>` instead.
+- Never push, merge, tag, deploy, or delete branches as part of this flow.
+
 ## Lead workflow
 
 1. Read and pin the complete Workspace Protocol. Use `paseo_list_workspaces` and `paseo_list_providers` only when discovery is needed. Run `/ppo:doctor` for setup, recovery, suspected configuration/runtime drift, or troubleshooting—not as a gate for normal delegation and never ask the Human to copy its output between agents.
@@ -83,6 +95,8 @@ The bootstrap coordinator is the workspace's root/main agent, so only it may ask
 Do not poll agents. Do not expose the complete Workspace Protocol to a Peer.
 
 The Lead stops at `READY` and never merges into `main`; the bootstrap coordinator owns the Human approval card and the approved local merge.
+
+When a Peer reports `DEPENDENCY_REQUEST` only because `git commit` needs a `local_commit` grant, do not ask the Human for a manual commit and do not try to grant anything. Validate the staged state yourself with read-only git commands, then end your turn with exactly one `COMMIT_REQUEST` block containing `worktree`, `branch`, `base`, `staged_files`, `staged_digest` (`git -C <worktree> diff --cached --binary | shasum -a 256`), `message`, `assignment_id`, and `report_id`. Do not start dependent work until you receive `COMMIT_DONE`; on `COMMIT_REJECTED`, report the stop to the Human.
 
 ## Peer assignment contract
 
