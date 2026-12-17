@@ -2957,7 +2957,7 @@ test("parseAcceptance: only one direct Human LOCAL_ACCEPT block parses and it is
   assert.equal(parseAcceptance(valid, "interactive").ok, true);
   assert.equal(parseAcceptance(valid, "extension").ok, false, "an extension relay is not the direct Human route");
   assert.equal(parseAcceptance(valid).ok, false, "an unproven route fails closed");
-  assert.equal(parseEnvelope(valid).ok, false, "acceptance is a document, never an authority envelope");
+  assert.deepEqual(parseEnvelope(valid), { ok: true, envelope: null }, "acceptance is a document, never an authority envelope: it grants nothing and is not a malformed grant attempt");
 
   const duplicateBody = '{"version":1,"decision":"LOCAL_ACCEPT","decision":"LOCAL_ACCEPT","candidate_ref":"' + candidate + '","project_verdict_id":"verdict-1"}';
   const cases = [
