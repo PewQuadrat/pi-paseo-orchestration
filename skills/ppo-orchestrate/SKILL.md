@@ -61,6 +61,11 @@ The bootstrap coordinator is the workspace's root/main agent, so only it may ask
   ```sh
   node "$FOLLOW_UP_CLI" call needs_you '<JSON payload>' --compact
   ```
+  If plain `node` fails with `Cannot load the installed Paseo client`, run the bridge with Paseo's bundled runtime instead:
+  ```sh
+  ELECTRON_RUN_AS_NODE=1 PASEO_NODE_ENV=production "/Applications/Paseo.app/Contents/Frameworks/Paseo Helper (Plugin).app/Contents/MacOS/Paseo Helper (Plugin)" --disable-warning=DEP0040 "/Applications/Paseo.app/Contents/Resources/app.asar.unpacked/dist/daemon/node-entrypoint-runner.js" node-script "$FOLLOW_UP_CLI" call needs_you '<JSON payload>' --compact
+  ```
+  The same bridge rules apply to the Human commit card below.
   Pass the exact JSON object described above as the argument. A response containing `ok: true` / `briefId` confirms the card was created. If neither `follow_needs_you` nor `$FOLLOW_UP_CLI` is available, or the bridge returns an error, report `NEEDS_HUMAN` with the exact card payload and the error, and stop. Never replace the card with prose and never merge without a direct Human approval.
 - When the follow-up answer arrives, continue only if the Human chose option A / the `Merge nach main` label. `Nicht mergen`, an ambiguous answer, or no answer means no merge.
 - Before merging, re-verify in the repository: current branch is `main`; `git status --porcelain --untracked-files=no` is empty; the candidate SHA still resolves; the merge is conflict-free (`git merge-tree --write-tree main <sha>` exits 0; `main` need not be an ancestor of the candidate); and the Lead's evidence matches that exact SHA. If `main` has moved since the candidate's base, list the commits `git log --oneline <sha>..main` in the approval card's `context` so the Human approves knowing the merged tree is not byte-identical to the reviewed candidate. If any check fails, do not merge; report `NEEDS_HUMAN` with the failed check.
