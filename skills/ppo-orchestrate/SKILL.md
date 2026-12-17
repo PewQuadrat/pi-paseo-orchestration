@@ -121,3 +121,5 @@ A read-only Peer ends with this exact closed report as the first nonempty final 
 ```
 
 Write-producing assignments follow the Workspace Protocol's Stable Candidate contract instead of using a null candidate.
+
+A write Peer without a current-run `local_commit` grant never attempts `git commit`. It stages its complete change (`git add -A` in its isolated checkout, nothing unstaged or untracked) and ends with the same `HANDOFF` report, keeping every payload field, with `"candidate_ref":null` and an `unfinished_dependencies` entry `"staged, uncommitted: Human commit card required (<worktree>, <branch>, <n> files)"`. The Lead then issues the `COMMIT_REQUEST` described in the Lead workflow. Payload fields are closed per kind: never move HANDOFF fields (`artifacts`, `candidate_ref`, `verification`, `residual_risks`, `unfinished_dependencies`) into a `DEPENDENCY_REQUEST`, whose payload is exactly `needed`, `needed_from`, `impact`, `human_decision_required`.
