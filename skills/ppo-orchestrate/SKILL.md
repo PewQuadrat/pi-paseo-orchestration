@@ -38,9 +38,9 @@ A `/ppo:bootstrap` invocation includes a package-owned JSON launch contract and 
    - a self-contained prompt containing the Human task, exact workspace/repository, a fresh task ID, and: `Load the ppo-orchestrate skill before acting.`
 4. Create the Supervisor in the same workspace with the same task-key label and team-role `supervisor`, configured Supervisor model/thinking (clamped to at least `medium`), exact Lead ID, Human task, and `notifyOnFinish: true`. Ask it to run `/ppo:doctor`, then observe and escalate without directing Peers.
 5. Return both exact agent IDs and workspace ID. This bootstrap completes when both labels and bindings are exact. Continue only from Paseo finish notifications.
-6. Stay available for Lead finish notifications and handle the Human approval card described below when the Lead reports `READY`.
+6. Stay available for Lead finish notifications and Lead handoff messages, and handle the Human approval card described below when the Lead reports `READY`.
 7. On a Supervisor finish notification containing a `HUMAN_ESCALATION` block, raise it unchanged as one Follow-up card (`follow_needs_you`, or the bridge below) with the Supervisor's kind, ask, options and recommendation, prefixed `Supervisor:` in `context`. Never use `kind: "done"` for it, never act on the escalation yourself, and never merge on a Supervisor's word.
-8. On a Lead finish notification containing a `COMMIT_REQUEST` block, handle the Human commit card described below.
+8. On a Lead finish notification or Lead handoff message containing a `COMMIT_REQUEST` block, handle the Human commit card described below.
 
 The bootstrap coordinator never implements the task or creates Peers. Its only write is the Human-approved local merge bound to the exact candidate SHA described below; it never pushes, tags, deploys, or deletes branches.
 
@@ -97,6 +97,13 @@ Do not poll agents. Do not expose the complete Workspace Protocol to a Peer.
 The Lead stops at `READY` and never merges into `main`; the bootstrap coordinator owns the Human approval card and the approved local merge.
 
 When a Peer reports `DEPENDENCY_REQUEST` only because `git commit` needs a `local_commit` grant, do not ask the Human for a manual commit and do not try to grant anything. Validate the staged state yourself with read-only git commands, then end your turn with exactly one `COMMIT_REQUEST` block containing `worktree`, `branch`, `base`, `staged_files`, `staged_digest` (`git -C <worktree> diff --cached --binary | shasum -a 256`), `message`, `assignment_id`, and `report_id`. Do not start dependent work until you receive `COMMIT_DONE`; on `COMMIT_REJECTED`, report the stop to the Human.
+
+Lead handoff to the coordinator: the Human often talks to you directly, so a finish notification does not reliably reach the bootstrap coordinator. Whenever you end a turn with a `COMMIT_REQUEST` block or a `READY` verdict for write work, first deliver that exact block or verdict (with candidate branch and full SHA) to your Paseo parent with one Bash call, then end the turn:
+```sh
+parent=$(paseo agent inspect "$PASEO_AGENT_ID" --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).ParentAgentId||""))')
+[ -n "$parent" ] && paseo agent send "$parent" --behavior queue --no-wait --prompt-file <file-with-the-block>
+```
+Write the file under `${TMPDIR:-/tmp}` first. Send only to that exact parent, only these two handoffs, and never any other Paseo CLI command. If `parent` is empty, say so in your final response.
 
 ## Peer assignment contract
 
