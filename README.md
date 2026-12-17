@@ -51,7 +51,7 @@ This separation preserves independent judgment: the author proves its work, an i
 3. The Lead describes the outcome, constraints, known evidence, writable scope, exclusions, and verification—not a supposedly final implementation plan. One moving write scope has one owner; concurrent writers need disjoint scopes and isolated checkouts.
 4. Edit and local-commit capability come from a strict **current-run Task Authority Envelope**. Task prose alone cannot grant tools, and the grant is replaced on the next run.
 5. A Peer ends its run with a correlated report: `HANDOFF`, `REOPEN_REQUEST`, `DEPENDENCY_REQUEST`, or `BLOCKED`. The Lead reacts to that event instead of polling and consuming coordination attention.
-6. Write work produces one exact local Git **Stable Candidate**. Required review and verification bind to that commit, the Lead issues a candidate-bound verdict, and only a direct Human action crosses the Local Acceptance Boundary.
+6. Write work produces one exact local Git **Stable Candidate**. Required review and verification bind to that commit, the Lead issues a candidate-bound verdict, and only a direct Human action crosses the Local Acceptance Boundary. For `READY`, the bootstrap coordinator presents a Follow-up approval card bound to the exact candidate SHA; direct Human approval on that card authorizes the coordinator's local merge into `main`.
 7. Paseo remains the only lifecycle, workspace, parentage, follow-up, and timeline control plane. This package adds policy and evidence contracts, not another scheduler or agent database.
 
 Use this package when those boundaries matter. For a small single-agent task, ordinary Pi is simpler.
@@ -200,7 +200,7 @@ Role Profile
 
 A lower layer cannot widen a higher layer. The Human controls settings, exceptional grants, protocol changes, and final local acceptance; the SLP roles follow the responsibilities above.
 
-Write work ends at an immutable local Git candidate. The package does not push, create pull requests, merge, deploy, or treat tests, lifecycle status, or agent prose as acceptance.
+Write work ends at an immutable local Git candidate. The package does not push, create pull requests, deploy, or treat tests, lifecycle status, or agent prose as acceptance. After the Lead issues `READY`, the bootstrap coordinator presents a Follow-up approval card bound to the exact candidate SHA; only an explicit Human approval on that card lets the ungoverned coordinator perform a local merge into `main`. It never pushes, tags, deploys, or deletes branches.
 
 ## Security boundary
 

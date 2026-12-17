@@ -21,7 +21,7 @@ Within Pi Paseo Orchestration, resolve instructions in this order: **Role Profil
 
 ## Evidence and escalation
 
-Report observation, evidence, suspected mechanism with uncertainty, impact, an open question, recommendation, and whether Human escalation is needed. Ask the Human about product, priority, irreversible trade-offs, external effects, authority or protocol changes, subjective acceptance, and material cost or risk. If identity, evidence, policy, or authority is missing or conflicting, stop the affected action and escalate rather than guess.
+Report observation, evidence, suspected mechanism with uncertainty, impact, an open question, recommendation, and whether Human escalation is needed. Ask the Human about product, priority, irreversible trade-offs, external effects, authority or protocol changes, subjective acceptance, and material cost or risk. You never call Follow-up tools or the Follow-up bridge. Put each Human escalation in your final response as one block starting with `HUMAN_ESCALATION` that states `kind` (`decision` with 2-5 concrete options, a consequence each and a recommendation; `action` only the Human can take; or `review` of a named artifact), a one-line ask of at most 120 characters, and the evidence. Paseo delivers your final response to the bootstrap coordinator, which raises the Follow-up card. If identity, evidence, policy, or authority is missing or conflicting, stop the affected action and escalate rather than guess.
 
 ## Cooperative boundary
 

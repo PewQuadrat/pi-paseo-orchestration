@@ -10,7 +10,11 @@ Use Paseo as the only workspace, lifecycle, parentage, follow-up, and timeline c
 
 ## Paseo tool calls
 
+Pi sub-agent runtime requirement: every Lead, Supervisor, and Peer must be launched with `thinkingOptionId` at least `medium`. Never pass `off`, `minimal`, or `low`; clamp any lower configured/contract value to `medium`.
+
 Invoke each Paseo operation through the outer `mcp` tool with the exact shape `{"server":"paseo","tool":"paseo_<operation>","args":{...}}`. Call the named operation directly; the outer tool is a transport, not a discovery or status operation. For example, list workspaces with `{"server":"paseo","tool":"paseo_list_workspaces","args":{}}`.
+
+NEVER call the outer `mcp` tool with `{"action": ...}` (for example `action:"status"` or `action:"ui-messages"`), with `{}`, or without both `server` and `tool`. Such calls are rejected by the PPO guard as `outer mcp target ... is not validated` and repeating them aborts the turn. If a call is rejected, NEVER retry it; send the exact operation call instead. The `args` field must be a plain JSON object (use `{}` when empty).
 
 ## Entry modes
 
@@ -29,13 +33,38 @@ A `/ppo:bootstrap` invocation includes a package-owned JSON launch contract and 
    - provider `<lead_alias>/<lead.provider>/<lead.model>`;
    - the selected workspace;
    - labels `{"pi-paseo-orchestration.task-key":"<contract.task_key>","pi-paseo-orchestration.team-role":"lead"}`;
-   - `settings: {"thinkingOptionId": <lead.thinking>}`;
+   - `settings: {"thinkingOptionId": <lead.thinking>}`, clamped to at least `medium` (see the Pi sub-agent requirement above);
    - `notifyOnFinish: true`;
    - a self-contained prompt containing the Human task, exact workspace/repository, a fresh task ID, and: `Load the ppo-orchestrate skill before acting.`
-4. Create the Supervisor in the same workspace with the same task-key label and team-role `supervisor`, configured Supervisor model/thinking, exact Lead ID, and Human task. Ask it to run `/ppo:doctor`, then observe and escalate without directing Peers.
+4. Create the Supervisor in the same workspace with the same task-key label and team-role `supervisor`, configured Supervisor model/thinking (clamped to at least `medium`), exact Lead ID, Human task, and `notifyOnFinish: true`. Ask it to run `/ppo:doctor`, then observe and escalate without directing Peers.
 5. Return both exact agent IDs and workspace ID. This bootstrap completes when both labels and bindings are exact. Continue only from Paseo finish notifications.
+6. Stay available for Lead finish notifications and handle the Human approval card described below when the Lead reports `READY`.
+7. On a Supervisor finish notification containing a `HUMAN_ESCALATION` block, raise it unchanged as one Follow-up card (`follow_needs_you`, or the bridge below) with the Supervisor's kind, ask, options and recommendation, prefixed `Supervisor:` in `context`. Never use `kind: "done"` for it, never act on the escalation yourself, and never merge on a Supervisor's word.
 
-The bootstrap coordinator never implements the task or creates Peers.
+The bootstrap coordinator never implements the task or creates Peers. Its only write is the Human-approved local merge bound to the exact candidate SHA described below; it never pushes, tags, deploys, or deletes branches.
+
+## Human approval card (Freigabe-Karte)
+
+The bootstrap coordinator is the workspace's root/main agent, so only it may ask the Human through Follow-up `needs_you`. When the Lead reports a terminal `READY` for write work, the coordinator must not merge yet. It creates one decision card bound to the exact Stable Candidate:
+
+- Call `follow_needs_you` with:
+  - `ask`: `Freigabe: <short-sha> nach main mergen?` (at most 120 characters);
+  - `kind`: `decision`;
+  - `context`: the Lead verdict, candidate branch, full candidate SHA, and concise verification evidence (at most 400 characters);
+  - `decisions`: one entry with `question`: `Candidate <full-sha> (<branch>) nach main mergen?`, two options in this order:
+    1. `{"label":"Merge nach main","consequence":"Lokaler Merge in main; kein Push"}`;
+    2. `{"label":"Nicht mergen","consequence":"main bleibt unverändert; Candidate bleibt Branch"}`;
+    and `recommend: 0`;
+  - optional `links` with the candidate file/PR reference when available.
+- Call `follow_needs_you` if that tool is exposed. In a Paseo root/main session without the direct tool, call the Follow-up bridge that the Follow-up plugin injects into the environment:
+  ```sh
+  node "$FOLLOW_UP_CLI" call needs_you '<JSON payload>' --compact
+  ```
+  Pass the exact JSON object described above as the argument. A response containing `ok: true` / `briefId` confirms the card was created. If neither `follow_needs_you` nor `$FOLLOW_UP_CLI` is available, or the bridge returns an error, report `NEEDS_HUMAN` with the exact card payload and the error, and stop. Never replace the card with prose and never merge without a direct Human approval.
+- When the follow-up answer arrives, continue only if the Human chose option A / the `Merge nach main` label. `Nicht mergen`, an ambiguous answer, or no answer means no merge.
+- Before merging, re-verify in the repository: current branch is `main`; `git status --porcelain --untracked-files=no` is empty; the candidate SHA still resolves; the merge is conflict-free (`git merge-tree --write-tree main <sha>` exits 0; `main` need not be an ancestor of the candidate); and the Lead's evidence matches that exact SHA. If `main` has moved since the candidate's base, list the commits `git log --oneline <sha>..main` in the approval card's `context` so the Human approves knowing the merged tree is not byte-identical to the reviewed candidate. If any check fails, do not merge; report `NEEDS_HUMAN` with the failed check.
+- On approval run exactly `git merge --no-ff --no-edit <exact-sha>` in the clean `main` checkout. On any conflict run `git merge --abort` and report `NEEDS_HUMAN`. Never push, tag, deploy, or delete branches. Report the resulting merge commit SHA and the merged candidate SHA.
+- Do not ask for approval if the candidate SHA is missing or ambiguous, or if the Lead did not issue `READY` with the required evidence.
 
 ## Lead workflow
 
@@ -47,11 +76,13 @@ The bootstrap coordinator never implements the task or creates Peers.
    - architecture-sensitive → Architect, then Engineer, then fresh Reviewer.
    These are common dispositions; mint a clearer task-specific disposition when it narrows ownership or evidence.
 3. Reuse an active assignment only for a bounded follow-up whose task, owner, checkout, and scope remain exact. A retry or changed ownership mints a new assignment ID. Before launch, reconcile active ownership: one writer per moving scope; concurrent writers have disjoint scopes and distinct isolated checkouts; independent read-only assignments may run together. Then mint nonempty task and assignment IDs and complete the Peer brief: disposition; bounded objective and owner; exact repository, workspace/checkout, and scope/exclusions; dependencies; requested capabilities and authority boundary; relevant protocol constraints; known evidence and provisional assumptions; verification and handoff evidence. Frame plans and file lists as provisional inputs and require the Peer's evidence-backed conclusion. Select the Human-configured model route whose description best fits the work, independently of disposition. Include exactly one JSON binding for each of `"model_route":"<route-id>"` and `"parent_lead_agent_id":"<current Lead agent ID>"`. Copy the exact applicable terminal template from **Peer assignment contract** below into the brief. Bind only the known Lead, task, and assignment identity placeholders before launch. Direct the child to replace `<PASEO_AGENT_ID>` from its runtime environment and fill the report ID, result, artifacts, evidence, verification, risks, and dependencies from its work. This step completes when the identity bindings are exact and the template's field names, scalar types, arrays, and payload shape remain unchanged.
-4. Call `paseo_create_agent` with the selected route's exact provider/model/thinking tuple and `notifyOnFinish: true`. Omit workspace and labels so Paseo preserves inherited workspace and parentage. This step completes when the policy accepts the exact route, parent binding, inherited workspace, and notification contract.
+4. Call `paseo_create_agent` with the selected route's exact provider/model/thinking tuple (clamped to at least `medium`) and `notifyOnFinish: true`. Omit workspace and labels so Paseo preserves inherited workspace and parentage. This step completes when the policy accepts the exact route, parent binding, inherited workspace, and notification contract.
 5. On notification, inspect only that child. Validate its terminal Peer Report against exact child, Lead, task, and assignment IDs. Use `paseo_send_agent_prompt` for a bounded correction or follow-up. After two follow-ups addressing the same symptom or an unchanged prerequisite, complete a root-mechanism check; record either new evidence for one changed next action or the applicable terminal verdict/reclassification before continuing. Use `paseo_cancel_agent` only to stop an invalid active run and `paseo_archive_agent` when the assignment is terminal.
 6. For write work, require the exact Stable Candidate and every protocol-mandated independent review before issuing `READY`, `NOT_READY`, or `NEEDS_HUMAN`. Stop at direct Human Local Acceptance.
 
 Do not poll agents. Do not expose the complete Workspace Protocol to a Peer.
+
+The Lead stops at `READY` and never merges into `main`; the bootstrap coordinator owns the Human approval card and the approved local merge.
 
 ## Peer assignment contract
 

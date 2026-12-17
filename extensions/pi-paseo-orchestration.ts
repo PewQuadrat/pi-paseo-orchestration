@@ -559,7 +559,7 @@ export function checkToolCall(toolName, input, policy) {
     if (input.args !== undefined && (input.args === null || typeof input.args !== "object" || Array.isArray(input.args))) {
       return block("outer mcp args must be an object");
     }
-      if (input.server === "paseo" && input.tool === "paseo_create_agent") {
+    if (input.server === "paseo" && input.tool === "paseo_create_agent") {
       return validateCreateAgentArgs(input.args, policy);
     }
     if (input.server === "paseo" && PASEO_CHILD_TOOLS.has(input.tool)) {
@@ -758,7 +758,10 @@ export function parseEnvelope(text) {
   if (typeof text !== "string") return { ok: true, envelope: null };
   const stripped = text.trimStart();
   if (!stripped.includes(ENVELOPE_BEGIN)) {
-    if (stripped.includes("<pi-paseo-orchestration")) {
+    // Only an authority marker attempt (e.g. an unknown version) is a malformed
+    // envelope. Other pi-paseo documents delivered as user messages (Peers'
+    // report="v1" notifications) are not authority attempts.
+    if (/<pi-paseo-orchestration\b[^>]*\bauthority\b/.test(stripped)) {
       return { ok: false, error: "unrecognized authority envelope marker (unknown marker version or malformed)" };
     }
     return { ok: true, envelope: null };
@@ -1041,7 +1044,7 @@ export function parseReport(text) {
   if (typeof text !== "string") return { ok: true, report: null };
   const stripped = text.trimStart();
   if (!stripped.includes(REPORT_BEGIN)) {
-    if (stripped.includes("<pi-paseo-orchestration")) {
+    if (/<pi-paseo-orchestration\b[^>]*\breport\b/.test(stripped)) {
       return { ok: false, error: "unrecognized peer report marker (unknown marker version or malformed)" };
     }
     return { ok: true, report: null };
@@ -1192,7 +1195,10 @@ function parseV1Block(text, begin, label, resultKey, validate) {
   if (typeof text !== "string") return { ok: true, [resultKey]: null };
   const stripped = text.trimStart();
   if (!stripped.includes(begin)) {
-    if (stripped.includes("<pi-paseo-orchestration")) {
+    const attribute = /^<pi-paseo-orchestration\s+([a-z]+)=/.exec(begin)?.[1];
+    const attempt = attribute !== undefined
+      && new RegExp(`<pi-paseo-orchestration\\b[^>]*\\b${attribute}\\b`).test(stripped);
+    if (attempt) {
       return { ok: false, error: `unrecognized ${label} marker (unknown marker version or malformed)` };
     }
     return { ok: true, [resultKey]: null };
