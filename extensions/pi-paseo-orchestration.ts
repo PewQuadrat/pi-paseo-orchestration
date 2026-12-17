@@ -5033,6 +5033,18 @@ export default function (pi) {
       repoRoot = await findRepoRoot();
     }
     const allowed = new Set(effectiveTools(baseline ?? [], latch.role, currentAuthority));
+    // pi-mcp-adapter accepts outer `mcp` args as an object or a JSON string.
+    // Normalize a string that encodes a plain object into that object in place
+    // (tool_call may mutate input), so the guard validates exactly the args the
+    // adapter will execute. Anything else stays a string and is blocked below.
+    if (event.toolName === "mcp" && event.input !== null && typeof event.input === "object" && typeof event.input.args === "string") {
+      try {
+        const parsed = JSON.parse(event.input.args);
+        if (isRecord(parsed)) event.input.args = parsed;
+      } catch {
+        // invalid JSON: leave as-is; checkToolCall blocks a non-object args
+      }
+    }
     const decision = checkToolCall(event.toolName, event.input, {
       role: latch.role,
       allowed,
