@@ -160,7 +160,7 @@ From an idle, ungoverned Pi session in the repository:
 /ppo:bootstrap <task>
 ```
 
-Bootstrap validates settings and the Workspace Protocol, then creates sibling Supervisor and Lead agents in the current Paseo workspace. The Lead delegates bounded assignments to Peer children and returns the final candidate to the Human for local acceptance.
+Bootstrap validates settings and the Workspace Protocol, then creates sibling Supervisor and Lead agents in the current Paseo workspace. The bootstrapping chat then stays a **coordinator**: the extension blocks `edit`/`write` and file-mutating shell commands there (only read-only git, the Follow-up bridge, `paseo`, and the exact Human-approved `git commit -m` / `git merge --no-ff --no-edit <sha>` flows pass) and adds a system-prompt rule that every later Human request is relayed to the Lead with `paseo_send_agent_prompt`. Resumed sessions are re-detected from the bootstrap contract in their history. This is a cooperative guardrail, not a sandbox; tools from other extensions are not covered. The Lead delegates bounded assignments to Peer children and returns the final candidate to the Human for local acceptance.
 
 ### Supervisor Notebook
 
@@ -186,6 +186,7 @@ After initialization, an activated Supervisor can append entries through the nar
 | `/ppo:lead-tiny` | Store a Human-confirmed one-run tiny Lead edit/commit grant. |
 | `/ppo:supervisor-recovery` | Store a Human-confirmed bounded Lead recovery grant. |
 | `/ppo:notebook-init` | Initialize the Supervisor Notebook for the current project. |
+| `/ppo:release` | Human-only: lift the coordinator guardrail in a bootstrapped chat. |
 
 The extension also exposes `supervisor_notebook_append` only to an activated Supervisor.
 

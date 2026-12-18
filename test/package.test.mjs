@@ -244,6 +244,99 @@ test("bootstrap validates a real repository task and dispatches the orchestratio
   }
 });
 
+test("bootstrap coordinator: edit/write and file-mutating shell are blocked; relay, read, and approved git flows pass", () => {
+  const sha = "a".repeat(40);
+  const blocked = [
+    ["edit", {}], ["write", {}],
+    ["bash", { command: "sed -i s/a/b/ src/App.vue" }],
+    ["bash", { command: "echo hi > src/x.ts" }],
+    ["bash", { command: "cat a >> b" }],
+    ["bash", { command: "echo $(rm -rf x)" }],
+    ["bash", { command: "echo `id`" }],
+    ["bash", { command: "ls && rm -rf node_modules" }],
+    ["bash", { command: "git status; git checkout main" }],
+    ["bash", { command: "git add -A" }],
+    ["bash", { command: "git push origin main" }],
+    ["bash", { command: "git commit -am x" }],
+    ["bash", { command: "git commit --amend -m x" }],
+    ["bash", { command: "git merge feature" }],
+    ["bash", { command: "git merge --no-ff --no-edit main" }],
+    ["bash", { command: "git branch -D x" }],
+    ["bash", { command: "git diff --output=out.patch" }],
+    ["bash", { command: "find . -name x -delete" }],
+    ["bash", { command: "npm install" }],
+    ["bash", { command: "node script.js" }],
+    ["bash", { command: "cat <<EOF\nx\nEOF" }],
+  ];
+  for (const [tool, input] of blocked) {
+    assert.equal(extension.checkCoordinatorToolCall(tool, input)?.block, true, `${tool} ${JSON.stringify(input)}`);
+  }
+  const allowed = [
+    ["read", { path: "x" }], ["grep", {}], ["mcp", { server: "paseo", tool: "paseo_send_agent_prompt", args: {} }],
+    ["bash", { command: "git status --porcelain --untracked-files=no" }],
+    ["bash", { command: "git -C /w/wt diff --cached --binary | shasum -a 256" }],
+    ["bash", { command: "git -C /w/wt branch --show-current" }],
+    ["bash", { command: "git merge-tree --write-tree main " + sha }],
+    ["bash", { command: `git log --oneline ${sha}..main 2>/dev/null` }],
+    ["bash", { command: "git -C /w/wt commit -m \"fix: a; b | c\"" }],
+    ["bash", { command: `git merge --no-ff --no-edit ${sha}` }],
+    ["bash", { command: "git merge --abort" }],
+    ["bash", { command: "echo \"a; rm -rf x\"" }],
+    ["bash", { command: "node \"$FOLLOW_UP_CLI\" call needs_you '{\"ask\":\"a; b\"}' --compact" }],
+    ["bash", { command: "ELECTRON_RUN_AS_NODE=1 \"/Applications/Paseo.app/Contents/Frameworks/Paseo Helper (Plugin).app/Contents/MacOS/Paseo Helper (Plugin)\" x \"$FOLLOW_UP_CLI\" call needs_you '{}'" }],
+    ["bash", { command: "paseo agent inspect abc --json" }],
+  ];
+  for (const [tool, input] of allowed) {
+    assert.equal(extension.checkCoordinatorToolCall(tool, input), undefined, `${tool} ${JSON.stringify(input)}`);
+  }
+});
+
+test("bootstrap marks the chat as coordinator: hooks inject the relay prompt and block writes until the Human releases it", async () => {
+  const ext = await freshExtension();
+  const repo = await gitRepoFixture();
+  const config = await mkdtemp(join(tmpdir(), "ppo-coordinator-"));
+  try {
+    await ext.writeSettings(config, validDoc);
+    const fake = fakePi({ activeTools: ["mcp"], env: { PI_CODING_AGENT_DIR: config }, ctx: { cwd: repo.dir, isIdle: () => true, ui: { confirm: async () => true } } });
+    ext.default(fake.pi);
+    const toolCall = fake.handlers.get("tool_call");
+    const beforeStart = fake.handlers.get("before_agent_start");
+    assert.equal(await toolCall({ toolName: "edit", input: {} }, fake.ctx), undefined, "ordinary sessions stay ungoverned");
+    assert.equal(await beforeStart({ systemPrompt: "base" }, fake.ctx), undefined);
+
+    assert.deepEqual(await fake.commands.get("ppo:bootstrap").handler("task", fake.ctx), { ok: true });
+    assert.equal((await toolCall({ toolName: "edit", input: {} }, fake.ctx)).block, true);
+    assert.equal((await toolCall({ toolName: "bash", input: { command: "echo x > f" } }, fake.ctx)).block, true);
+    assert.equal(await toolCall({ toolName: "read", input: {} }, fake.ctx), undefined);
+    const prompt = await beforeStart({ systemPrompt: "base" }, fake.ctx);
+    assert.match(prompt.systemPrompt, /^base\n\n<pi-paseo-orchestration coordinator="v1">/);
+    assert.match(prompt.systemPrompt, /paseo_send_agent_prompt/);
+
+    assert.deepEqual(await fake.commands.get("ppo:release").handler("", fake.ctx), { ok: true });
+    assert.equal(await toolCall({ toolName: "edit", input: {} }, fake.ctx), undefined);
+    assert.equal(await beforeStart({ systemPrompt: "base" }, fake.ctx), undefined);
+    assert.equal((await fake.commands.get("ppo:release").handler("", fake.ctx)).ok, false);
+  } finally {
+    await rm(repo.dir, { recursive: true, force: true });
+    await rm(config, { recursive: true, force: true });
+  }
+});
+
+test("a resumed session containing the bootstrap contract is re-detected as coordinator unless released", async () => {
+  for (const [entries, expected] of [
+    [[{ text: "PPO_BOOTSTRAP_V1 {}" }], true],
+    [[{ text: "PPO_BOOTSTRAP_V1 {}" }, { customType: "ppo-coordinator-release" }], false],
+    [[{ text: "hello" }], false],
+  ]) {
+    const ext = await freshExtension();
+    const fake = fakePi({ activeTools: ["mcp"], ctx: { sessionManager: { getEntries: () => entries } } });
+    ext.default(fake.pi);
+    await fake.handlers.get("session_start")({}, fake.ctx);
+    const decision = await fake.handlers.get("tool_call")({ toolName: "write", input: {} }, fake.ctx);
+    assert.equal(decision?.block === true, expected, JSON.stringify(entries));
+  }
+});
+
 test("bootstrap rejects missing/unbounded tasks and unavailable coordinator MCP", async () => {
   const ext = await freshExtension();
   const fake = fakePi({ ctx: { cwd: root, isIdle: () => true } });
@@ -364,6 +457,7 @@ test("extension registers the settings command and a handler that never calls a 
     "ppo:doctor",
     "ppo:lead-tiny",
     "ppo:notebook-init",
+    "ppo:release",
     "ppo:settings",
     "ppo:supervisor-recovery",
   ]);

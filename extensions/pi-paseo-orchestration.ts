@@ -4351,6 +4351,9 @@ export function getLastAcceptance() {
 // supervisor_recovery): stored by the command handler, consumed by the next
 // input event (one-shot), and cleared by any new/resumed/forked session.
 let pendingAuthority = null;
+// Set once /ppo:bootstrap succeeds (or is detected in a resumed session): the
+// ungoverned coordinator then only relays work to the Lead and never implements.
+let coordinator = null;
 
 export function getPendingAuthority() {
   return pendingAuthority === null ? null : { ...pendingAuthority };
@@ -4648,6 +4651,184 @@ function registerCommand(pi, name, definition) {
   pi.registerCommand(`ppo:${name}`, definition);
 }
 
+
+// ---------------------------------------------------------------------------
+// Bootstrap coordinator guardrail. After /ppo:bootstrap the chat stays an
+// ungoverned Pi process, so without this every later Human message could be
+// implemented directly in the coordinator, bypassing Lead, Peers, review, and
+// the Human approval cards. This is a cooperative policy guardrail like the
+// rest of the package, not a sandbox.
+// ---------------------------------------------------------------------------
+const COORDINATOR_MARKER = "PPO_BOOTSTRAP_V1";
+const COORDINATOR_RELEASE_ENTRY = "ppo-coordinator-release";
+const COORDINATOR_BLOCKED_TOOLS = new Set(["edit", "write", "multi_edit", "multiedit", "apply_patch", "notebook_edit"]);
+const COORDINATOR_PLAIN_PROGRAMS = new Set([
+  "ls", "cat", "head", "tail", "wc", "grep", "rg", "pwd", "echo", "printf", "test", "[", "shasum", "sha256sum",
+  "stat", "file", "which", "date", "sort", "uniq", "cut", "tr", "basename", "dirname", "realpath", "true", "false", "jq", "paseo",
+]);
+const COORDINATOR_GIT_READ = new Set([
+  "status", "diff", "log", "show", "rev-parse", "rev-list", "ls-files", "ls-tree", "cat-file", "merge-tree", "merge-base",
+  "describe", "for-each-ref", "name-rev", "shortlog", "blame", "grep", "diff-tree", "show-ref",
+]);
+const COORDINATOR_BRANCH_FLAGS = new Set(["--show-current", "--list", "-l", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--contains", "--merged", "--no-merged"]);
+const FOLLOW_CLI_TOKEN = /^\$\{?FOLLOW_UP_CLI\}?$/;
+
+export const COORDINATOR_PROMPT = [
+  "<pi-paseo-orchestration coordinator=\"v1\">",
+  "This chat was started with /ppo:bootstrap and is the PPO bootstrap coordinator for the Lead and Supervisor it created.",
+  "- Every later Human request that asks for investigation, changes, fixes, or new work is a new assignment for the Lead. Relay it with one paseo_send_agent_prompt to the existing Lead (look up its ID with paseo_list_agents using the task-key label) and answer the Human only with a short confirmation and the Lead ID. Never implement, edit, or write files yourself.",
+  "- The Lead owns Issues, Peer assignments, isolated worktrees and branches, independent review, and the READY verdict. If no Lead is active, run /ppo:bootstrap again instead of working directly.",
+  "- Your own writes are limited to the Human-approved commit and merge in the ppo-orchestrate skill. Edit and write tools and file-mutating shell commands are blocked.",
+  "- You may answer pure status questions from Lead/Supervisor reports. Doing the work yourself because it seems quick or because a Lead is idle is the failure this guardrail exists to prevent.",
+  "- Only the Human can lift this with /ppo:release.",
+  "</pi-paseo-orchestration>",
+].join("\n");
+
+/** Quote-aware split of a shell command into simple-command word lists. */
+function splitShellCommand(command) {
+  const segments = [];
+  let words = [];
+  let word = null;
+  let quote = null;
+  const pushWord = () => { if (word !== null) { words.push(word); word = null; } };
+  const pushSegment = () => { pushWord(); if (words.length > 0) segments.push(words); words = []; };
+  const src = String(command);
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    const next = src[i + 1];
+    if (quote === "'") {
+      if (c === "'") quote = null; else word += c;
+      continue;
+    }
+    if (c === "`" || (c === "$" && next === "(")) return { ok: false, reason: "command substitution" };
+    if (quote === '"') {
+      if (c === '"') quote = null;
+      else if (c === "\\" && next !== undefined) { word += next; i++; }
+      else word += c;
+      continue;
+    }
+    if (c === "'") { quote = "'"; word ??= ""; continue; }
+    if (c === '"') { quote = '"'; word ??= ""; continue; }
+    if (c === "\\" && next !== undefined) { word = (word ?? "") + next; i++; continue; }
+    if ((c === "<" || c === ">") && next === "(") return { ok: false, reason: "process substitution" };
+    if (c === ";" || c === "\n") { pushSegment(); continue; }
+    if (c === "|" || c === "&") {
+      if (c === "&" && next === ">") return { ok: false, reason: "output redirect" };
+      if (next === c) i++;
+      pushSegment();
+      continue;
+    }
+    if (c === ">" || c === "<") {
+      if (c === "<" && next === "<") return { ok: false, reason: "heredoc" };
+      if (word !== null && /^\d+$/.test(word)) word = null; // fd prefix such as 2>
+      pushWord();
+      let j = i + 1;
+      if (c === ">" && src[j] === ">") return { ok: false, reason: "output redirect" };
+      if (c === ">" && src[j] === "&") { // 2>&1 style fd duplication
+        j++;
+        while (j < src.length && /[0-9-]/.test(src[j])) j++;
+        i = j - 1;
+        continue;
+      }
+      while (j < src.length && src[j] === " ") j++;
+      let target = "";
+      while (j < src.length && !/[\s;&|<>]/.test(src[j])) { target += src[j]; j++; }
+      if (c === ">" && target !== "/dev/null") return { ok: false, reason: "output redirect" };
+      i = j - 1;
+      continue;
+    }
+    if (c === " " || c === "\t") { pushWord(); continue; }
+    word = (word ?? "") + c;
+  }
+  if (quote !== null) return { ok: false, reason: "unterminated quote" };
+  pushSegment();
+  return { ok: true, segments };
+}
+
+function coordinatorGitAllowed(args) {
+  const rest = [...args];
+  while (rest.length > 0) {
+    if (rest[0] === "-C" && rest.length > 1) { rest.splice(0, 2); continue; }
+    if (rest[0] === "--no-pager") { rest.shift(); continue; }
+    break;
+  }
+  const [sub, ...tail] = rest;
+  if (sub === undefined) return "git without a subcommand";
+  if (tail.some((a) => /^--output(=|$)/.test(a) || a === "--ext-diff" || a === "--open-files-in-pager")) return `git ${sub} option writes or executes`;
+  if (COORDINATOR_GIT_READ.has(sub)) return null;
+  if (sub === "branch" && tail.every((a) => COORDINATOR_BRANCH_FLAGS.has(a) || !a.startsWith("-"))) return null;
+  if (sub === "worktree" && tail[0] === "list") return null;
+  if (sub === "stash" && tail[0] === "list") return null;
+  if (sub === "tag" && tail.every((a) => a === "-l" || a === "--list")) return null;
+  if (sub === "remote" && tail.every((a) => a === "-v" || a === "--verbose")) return null;
+  if (sub === "config" && (tail[0] === "--get" || tail[0] === "--list" || tail[0] === "-l")) return null;
+  if (sub === "commit" && tail.length === 2 && tail[0] === "-m" && tail[1] !== "") return null; // Human commit card flow
+  if (sub === "merge") {
+    if (tail.length === 1 && tail[0] === "--abort") return null;
+    if (tail.length === 3 && tail[0] === "--no-ff" && tail[1] === "--no-edit" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(tail[2])) return null; // Human approval card flow
+  }
+  return `git ${sub} is not permitted for the coordinator`;
+}
+
+/** Pure policy for an ungoverned bootstrap coordinator. Returns { block, reason } or undefined. */
+export function checkCoordinatorToolCall(toolName, input) {
+  const deny = (why) => ({
+    block: true,
+    reason: `PPO bootstrap coordinator must not do work itself (${why}). Relay it to the Lead with paseo_send_agent_prompt; the Human can lift this with /ppo:release.`,
+  });
+  if (COORDINATOR_BLOCKED_TOOLS.has(toolName)) return deny(`${toolName} is blocked`);
+  if (toolName !== "bash") return undefined;
+  const command = typeof input?.command === "string" ? input.command : "";
+  const parsed = splitShellCommand(command);
+  if (!parsed.ok) return deny(`unsupported shell construct: ${parsed.reason}`);
+  for (const segment of parsed.segments) {
+    const words = [...segment];
+    while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+    const [program, ...args] = words;
+    if (program === undefined) continue;
+    if (program === "git") {
+      const why = coordinatorGitAllowed(args);
+      if (why !== null) return deny(why);
+    } else if (program === "node" || program.startsWith("/Applications/Paseo.app/")) {
+      if (!args.some((a) => FOLLOW_CLI_TOKEN.test(a)) || !args.includes("call")) return deny(`${program.slice(0, 40)} may only run the Follow-up bridge`);
+    } else if (program === "find") {
+      if (args.some((a) => /^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)$/.test(a))) return deny("find with actions");
+    } else if (!COORDINATOR_PLAIN_PROGRAMS.has(program)) {
+      return deny(`${program} is not a coordinator command`);
+    }
+  }
+  return undefined;
+}
+
+function detectCoordinatorSession(ctx) {
+  try {
+    const sm = ctx?.sessionManager;
+    const entries = sm?.getEntries?.() ?? sm?.getBranch?.();
+    if (!Array.isArray(entries)) return null;
+    const text = JSON.stringify(entries);
+    const started = text.lastIndexOf(COORDINATOR_MARKER);
+    if (started === -1 || text.lastIndexOf(COORDINATOR_RELEASE_ENTRY) > started) return null;
+    return { cwd: ctx.cwd ?? null };
+  } catch {
+    return null;
+  }
+}
+
+async function runRelease(_args, ctx, pi) {
+  if (coordinator === null) {
+    ctx.ui?.notify?.("pi-paseo-orchestration: this session is not a bootstrap coordinator", "info");
+    return { ok: false, error: "not a coordinator" };
+  }
+  const confirmed = typeof ctx.ui?.confirm === "function"
+    ? await ctx.ui.confirm("Release coordinator guardrail?", "Edit/write and shell mutations become available in this chat and bypass Lead, review, and approval cards.")
+    : true;
+  if (!confirmed) return { ok: false, error: "release declined" };
+  coordinator = null;
+  try { pi.appendEntry?.(COORDINATOR_RELEASE_ENTRY, { released: true }); } catch { /* best effort */ }
+  ctx.ui?.notify?.("pi-paseo-orchestration: coordinator guardrail released for this session", "warning");
+  return { ok: true };
+}
+
 function bootstrapPrompt(task, cwd, settings, env) {
   const supervisorAlias = env[SUPERVISOR_ALIAS_ENV] || "ppo-supervisor";
   const leadAlias = env[LEAD_ALIAS_ENV] || "ppo-lead";
@@ -4709,6 +4890,7 @@ export async function runBootstrap(args, ctx, pi) {
     return { ok: false, error: "sendUserMessage API is unavailable" };
   }
   pi.sendUserMessage(prompt);
+  coordinator = { cwd: repoRoot };
   return { ok: true };
 }
 
@@ -4716,6 +4898,10 @@ export default function (pi) {
   registerCommand(pi, "bootstrap", {
     description: "Create a governed Supervisor and Lead for one task in the current Paseo workspace",
     handler: (args, ctx) => runBootstrap(args, ctx, pi),
+  });
+  registerCommand(pi, "release", {
+    description: "Human-only: lift the bootstrap coordinator guardrail in this chat",
+    handler: (args, ctx) => runRelease(args, ctx, pi),
   });
   registerCommand(pi, "settings", {
     description: "Choose the exact provider, model, and thinking level for Supervisor, Lead, and Peer roles",
@@ -4776,6 +4962,7 @@ export default function (pi) {
 
   pi.on("session_start", async (_event, ctx) => {
     currentAuthority = null; // new/resumed/forked sessions inherit no authority
+    coordinator = null;
     pendingAuthority = null; // ...and clear any pending slash-command authority
     createdPeerIds.clear();
     lastPeerReport = null;
@@ -4790,7 +4977,10 @@ export default function (pi) {
       blockWith(ctx, roleCheck.error);
       return;
     }
-    if (roleCheck.role === null) return; // passive / ungoverned
+    if (roleCheck.role === null) { // passive / ungoverned; may still be a bootstrap coordinator
+      coordinator = detectCoordinatorSession(ctx);
+      return;
+    }
 
     // Capture the Human-selected active surface once, before this extension
     // applies any run policy. A missing observation is never replaced by the
@@ -4973,7 +5163,9 @@ export default function (pi) {
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
-    if (latch === null) return undefined;
+    if (latch === null) {
+      return coordinator === null ? undefined : { systemPrompt: `${event.systemPrompt}\n\n${COORDINATOR_PROMPT}` };
+    }
     if (blockedReason !== null) {
       ctx.ui?.notify?.(`pi-paseo-orchestration blocked: ${blockedReason}`, "error");
       return undefined;
@@ -5014,7 +5206,12 @@ export default function (pi) {
   });
 
   pi.on("tool_call", async (event, ctx) => {
-    if (latch === null) return undefined;
+    if (latch === null) {
+      if (coordinator === null) return undefined;
+      const coordinatorDecision = checkCoordinatorToolCall(event.toolName, event.input);
+      if (coordinatorDecision?.block) ctx.ui?.notify?.(`Blocked ${event.toolName}: ${coordinatorDecision.reason}`, "error");
+      return coordinatorDecision;
+    }
     if (blockedReason !== null) {
       return { block: true, reason: `pi-paseo-orchestration blocked: ${blockedReason}` };
     }

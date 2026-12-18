@@ -42,6 +42,8 @@ A `/ppo:bootstrap` invocation includes a package-owned JSON launch contract and 
 7. On a Supervisor finish notification containing a `HUMAN_ESCALATION` block, raise it unchanged as one Follow-up card (`follow_needs_you`, or the bridge below) with the Supervisor's kind, ask, options and recommendation, prefixed `Supervisor:` in `context`. Never use `kind: "done"` for it, never act on the escalation yourself, and never merge on a Supervisor's word.
 8. On a Lead finish notification or Lead handoff message containing a `COMMIT_REQUEST` block, handle the Human commit card described below.
 
+After bootstrap, every further Human message in this chat is a new Lead assignment: relay it to the existing Lead with one `paseo_send_agent_prompt` (find it by the task-key label), confirm briefly, and never implement or edit in the coordinator session, even for small changes or while the Lead is idle. The extension blocks edit/write and file-mutating shell commands for the coordinator; only the Human can lift this with `/ppo:release`.
+
 The bootstrap coordinator never implements the task or creates Peers. Its only write is the Human-approved local merge bound to the exact candidate SHA described below; it never pushes, tags, deploys, or deletes branches.
 
 ## Human approval card (Freigabe-Karte)
