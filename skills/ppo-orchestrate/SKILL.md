@@ -41,6 +41,7 @@ A `/ppo:bootstrap` invocation includes a package-owned JSON launch contract and 
 6. Stay available for Lead finish notifications and Lead handoff messages, and handle the Human approval card described below when the Lead reports `READY`.
 7. On a Supervisor finish notification containing a `HUMAN_ESCALATION` block, raise it unchanged as one Follow-up card (`follow_needs_you`, or the bridge below) with the Supervisor's kind, ask, options and recommendation, prefixed `Supervisor:` in `context`. Never use `kind: "done"` for it, never act on the escalation yourself, and never merge on a Supervisor's word.
 8. On a Lead finish notification or Lead handoff message containing a `COMMIT_REQUEST` block, handle the Human commit card described below.
+9. On a Lead finish notification or Lead handoff message containing a `HUMAN_QUESTION` block, raise it unchanged as one Follow-up card (`follow_needs_you`, or the bridge below) with the Lead's kind, ask, context and options including its recommendation (if the block lacks a recommendation, add `recommend: 0`), prefixed `Lead:` in `context`. Never use `kind: "done"`, never answer it yourself, and never leave it as prose in this chat. When the answer arrives, forward it to the Lead with one `paseo_send_agent_prompt` (`HUMAN_ANSWER <ask>: <chosen label>`).
 
 After bootstrap, every further Human message in this chat is a new Lead assignment: relay it to the existing Lead with one `paseo_send_agent_prompt` (find it by the task-key label), confirm briefly, and never implement or edit in the coordinator session, even for small changes or while the Lead is idle. The extension blocks edit/write and file-mutating shell commands for the coordinator; only the Human can lift this with `/ppo:release`.
 
@@ -105,12 +106,14 @@ The Lead stops at `READY` and never merges into `main`; the bootstrap coordinato
 
 When a Peer reports `DEPENDENCY_REQUEST` only because `git commit` needs a `local_commit` grant, do not ask the Human for a manual commit and do not try to grant anything. Validate the staged state yourself with read-only git commands, then end your turn with exactly one `COMMIT_REQUEST` block containing `worktree`, `branch`, `base`, `staged_files`, `staged_digest` (`git -C <worktree> diff --cached --binary | shasum -a 256`), `message`, `assignment_id`, and `report_id`. Do not start dependent work until you receive `COMMIT_DONE`; on `COMMIT_REJECTED`, report the stop to the Human.
 
-Lead handoff to the coordinator: the Human often talks to you directly, so a finish notification does not reliably reach the bootstrap coordinator. Whenever you end a turn with a `COMMIT_REQUEST` block or a `READY` verdict for write work, first deliver that exact block or verdict (with candidate branch and full SHA) to your Paseo parent with one Bash call, then end the turn:
+Human questions: the Lead has no Follow-up tool and the Human does not read the Lead session. Whenever you need a Human decision or action (scope, priority, irreversible trade-off, missing access, ambiguous requirement), end the turn with exactly one `HUMAN_QUESTION` block containing the complete card payload as JSON (`ask` at most 120 characters, `kind` `decision` or `action`, `context` at most 400 characters, and for decisions `decisions` with 2-5 options each with a consequence plus `recommend`), deliver it to your parent with the handoff command below, and stop working on the blocked part until a `HUMAN_ANSWER` arrives. Never ask the Human only in prose and never wait silently.
+
+Lead handoff to the coordinator: the Human often talks to you directly, so a finish notification does not reliably reach the bootstrap coordinator. Whenever you end a turn with a `COMMIT_REQUEST` block, a `HUMAN_QUESTION` block, or a `READY` verdict for write work, first deliver that exact block or verdict (with candidate branch and full SHA) to your Paseo parent with one Bash call, then end the turn:
 ```sh
 parent=$(paseo agent inspect "$PASEO_AGENT_ID" --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).ParentAgentId||""))')
 [ -n "$parent" ] && paseo agent send "$parent" --behavior queue --no-wait --prompt-file <file-with-the-block>
 ```
-Write the file under `${TMPDIR:-/tmp}` first. Send only to that exact parent, only these two handoffs, and never any other Paseo CLI command. If `parent` is empty, say so in your final response.
+Write the file under `${TMPDIR:-/tmp}` first. Send only to that exact parent, only these three handoffs, and never any other Paseo CLI command. If `parent` is empty, say so in your final response.
 
 ## Peer assignment contract
 
