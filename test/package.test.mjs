@@ -737,6 +737,14 @@ test("checkToolCall: create_agent is role-bound to exact alias, model, thinking,
   };
   const leadPolicy = { ...base, role: "lead", peerProviderAlias: "ppo-peer" };
   assert.equal(extension.checkToolCall("mcp", { server: "paseo", tool: "paseo_create_agent", args: leadArgs }, leadPolicy), undefined);
+  assert.equal(extension.checkToolCall("mcp", { server: "paseo", tool: "paseo_create_agent", args: {
+    ...leadArgs,
+    initialPrompt: '{"model_route":"coding","parent_lead_agent_id":"lead-7"}\nReport: {"parent_lead_agent_id":"<bound-lead-id>"}',
+  } }, leadPolicy), undefined, "template placeholder is not a second binding");
+  assert.equal(extension.checkToolCall("mcp", { server: "paseo", tool: "paseo_create_agent", args: {
+    ...leadArgs,
+    initialPrompt: 'Use "model_route":"coding" with report {"parent_lead_agent_id":"<bound-lead-id>"}.',
+  } }, leadPolicy).block, true, "placeholder alone is not a binding");
   assert.equal(extension.checkToolCall("mcp", {
     server: "paseo", tool: "paseo_create_agent", args: { ...leadArgs, provider: "My_Peer/opencode-go/deepseek-v4-flash" },
   }, { ...leadPolicy, peerProviderAlias: "My_Peer" }), undefined, "Paseo aliases are user-renamable strings");

@@ -498,7 +498,9 @@ function validateCreateAgentArgs(args, policy) {
     return block("create_agent initialPrompt must be a nonempty string");
   }
   if (!supervisor) {
-    const parentBindings = [...args.initialPrompt.matchAll(/"parent_lead_agent_id"\s*:\s*"([^"]*)"/g)];
+    // Unfilled template placeholders such as "<bound-lead-id>" are not bindings.
+    const parentBindings = [...args.initialPrompt.matchAll(/"parent_lead_agent_id"\s*:\s*"([^"]*)"/g)]
+      .filter((match) => !/^<[^<>"]*>$/.test(match[1]));
     if (typeof policy.currentAgentId !== "string" || policy.currentAgentId === ""
         || parentBindings.length !== 1 || parentBindings[0][1] !== policy.currentAgentId) {
       return block("Peer create_agent prompt must bind parent_lead_agent_id exactly once to the current Lead");
